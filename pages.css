@@ -1,0 +1,86 @@
+/* Landing (index.html) and About (about.html). Loads after base.css. */
+body { font-size: 16px; line-height: 1.55; }
+
+:root { --button: #1f64b8; }
+@media (prefers-color-scheme: dark) {
+  :root { --button: #2a6fc4; }
+}
+
+.site-head, main, .site-foot { width: min(1032px, 100% - 48px); margin: 0 auto; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+
+/* Header and footer */
+.site-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 20px; padding-bottom: 20px; }
+.site-brand { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; color: var(--text-primary); text-decoration: none; }
+.site-nav { display: flex; gap: 22px; font-size: 14px; }
+.site-nav a { color: var(--text-secondary); text-decoration: none; }
+.site-brand:hover, .site-nav a:hover { color: var(--accent); }
+.site-nav a[aria-current="page"] { color: var(--text-primary); font-weight: 600; }
+.site-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding-top: 20px;
+  padding-bottom: 32px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* Links inside text: high-contrast ink with an accent underline */
+.text-link { color: var(--text-primary); text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.text-link:hover { color: var(--accent); }
+
+/* Landing */
+.hero { max-width: 900px; padding: 64px 0 36px; }
+.hero h1 { margin: 0; font-size: clamp(32px, 5vw, 52px); line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; text-wrap: balance; }
+.lede { max-width: 700px; margin: 16px 0 0; font-size: 19px; color: var(--text-secondary); }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 12px 20px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--button); border-color: var(--button); color: #fff; }
+.btn.primary:hover { filter: brightness(1.1); }
+
+.preview { margin: 8px 0 0; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-1); box-shadow: var(--shadow); }
+.preview img { display: block; width: 100%; height: auto; }
+
+.points { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; padding: 64px 0 0; }
+.points h2 { margin: 0 0 6px; font-size: 18px; }
+.points p { margin: 0; color: var(--text-secondary); }
+
+.data-note { margin: 56px 0 72px; padding: 28px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-1); }
+.data-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.data-head h2 { margin: 0; font-size: 22px; }
+.asof { font-size: 14px; color: var(--text-muted); }
+.data-rows { margin: 14px 0 18px; }
+.data-rows > div { display: grid; grid-template-columns: 200px 1fr; gap: 4px 20px; padding: 13px 0; border-top: 1px solid var(--line); }
+.data-rows dt { font-weight: 600; }
+.data-rows dd { margin: 0; color: var(--text-secondary); }
+
+/* About */
+.prose { padding-top: 48px; padding-bottom: 72px; }
+.prose > * { max-width: 720px; }
+.prose h1 { margin: 0; font-size: clamp(30px, 4vw, 40px); line-height: 1.15; letter-spacing: -0.02em; }
+.prose h2 { margin: 44px 0 8px; font-size: 22px; scroll-margin-top: 16px; }
+.prose p, .prose li { color: var(--text-secondary); }
+.prose b { color: var(--text-primary); font-weight: 600; }
+.prose ul { padding-left: 22px; }
+.prose li { margin: 6px 0; }
+
+@media (max-width: 720px) {
+  .hero { padding-top: 36px; }
+  .points { grid-template-columns: 1fr; gap: 24px; padding-top: 44px; }
+  .data-note { padding: 20px; }
+  .data-rows > div { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>U.S. Districts Map</title>
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <h1><a href="index.html">Call Your Representatives</a></h1>
+        <a class="about-link" href="about.html">About</a>
+      </div>
+      <div class="controls">
+        <label class="asof">
+          <span>Officeholders after</span>
+          <select id="snapshot"></select>
+        </label>
+        <label class="asof">
+          <span>Vote</span>
+          <select id="vote"></select>
+        </label>
+        <div class="asof evidence-control" id="evidence-control" hidden>
+          <span>Evidence</span>
+          <button type="button" id="evidence-btn" aria-expanded="false" aria-controls="evidence-pop">3+ outlets</button>
+          <div id="evidence-pop" class="evidence-pop" hidden>
+            <fieldset>
+              <legend>When it was said</legend>
+              <label><input type="checkbox" name="after" checked> After the vote</label>
+              <label><input type="checkbox" name="before" checked> Before the vote</label>
+            </fieldset>
+            <fieldset>
+              <legend>Who said it</legend>
+              <label><input type="checkbox" name="self" checked> The member or their spokesperson</label>
+              <label><input type="checkbox" name="others" checked> Others (outlets, unnamed sources)</label>
+            </fieldset>
+            <label class="ev-min">At least <input type="number" name="min" min="1" max="50" value="3"> outlets agreeing</label>
+            <p class="ev-note">A member's vote counts as known only when the sources you accept all point one way, from at least that many outlets. Statements after the vote win over earlier ones.</p>
+            <button type="button" class="link" data-ev-reset>Reset to defaults</button>
+          </div>
+        </div>
+        <nav class="modes" aria-label="Map layer">
+          <button type="button" data-mode="senate">
+            <span class="mode-name">U.S. Senate</span>
+            <span class="mode-meta" data-count="senate">50 states</span>
+          </button>
+          <button type="button" data-mode="house">
+            <span class="mode-name">U.S. House</span>
+            <span class="mode-meta" data-count="house">congressional districts</span>
+          </button>
+          <button type="button" data-mode="mine">
+            <span class="mode-name">My Reps</span>
+            <span class="mode-meta">Pick your district</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="body">
+      <section class="map-wrap" aria-label="Map">
+        <svg id="map" role="img" aria-label="Map of the United States"></svg>
+        <div class="zoom-controls">
+          <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+          <button type="button" data-zoom="out" aria-label="Zoom out">&minus;</button>
+          <button type="button" data-zoom="reset" aria-label="Show the whole country">&#8634;</button>
+        </div>
+        <div id="tooltip" role="status" hidden></div>
+      </section>
+      <aside id="panel" class="panel" aria-live="polite"></aside>
+    </main>
+
+    <footer class="foot" id="foot"></footer>
+  </div>
+
+  <script src="vendor/d3.min.js"></script>
+  <script src="vendor/topojson-client.min.js"></script>
+  <script src="data/us-districts.js"></script>
+  <script src="data/officeholders.js"></script>
+  <script src="data/reported-votes.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

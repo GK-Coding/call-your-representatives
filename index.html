@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Call Your Representatives</title>
+  <meta name="description" content="Equip yourself with the data to hold your government accountable. Find your members of Congress and see how they voted, with every source named.">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="pages.css">
+  <script>
+    // The map used to live here: send old links like index.html#mine/TX-30@2026 on to it.
+    if (/^#(senate|house|mine)\b/.test(location.hash)) location.replace("map.html" + location.hash);
+  </script>
+</head>
+<body>
+  <header class="site-head">
+    <a class="site-brand" href="index.html">Call Your Representatives</a>
+    <nav class="site-nav" aria-label="Site">
+      <a href="map.html">Map</a>
+      <a href="about.html">About</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>Get Informed,<br> Call Your Representatives</h1>
+      <p class="lede">Equip yourself with the data to hold your government accountable</p>
+      <div class="cta">
+        <a class="btn primary" href="map.html#mine">Find Your Reps</a>
+        <a class="btn" href="map.html">Explore the Map</a>
+      </div>
+    </section>
+
+    <figure class="preview">
+      <picture>
+        <source srcset="assets/preview-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="assets/preview-light.webp" width="1440" height="900" alt="The map's My Reps view for Michigan's 13th congressional district. The side panel lists Rep.-elect Donavan McKinney (D) and Michigan's two senators, Sen. Elissa Slotkin (D) and Sen.-elect Abdul El-Sayed (D), beside a map zoomed in on the district.">
+      </picture>
+    </figure>
+
+    <section class="points">
+      <div>
+        <h2>Finding Your Reps</h2>
+        <p>Pick your congressional district on the map to see your U.S. representative and both of your senators, after any election since 2022.</p>
+      </div>
+      <div>
+        <h2>How They Voted</h2>
+        <p>Some votes happen behind closed doors, with no official record. For those, see what named news sources reported each member did, marked known, unclear or unknown. Nothing is estimated.</p>
+      </div>
+      <div>
+        <h2>Checking the Sources</h2>
+        <p>Every reported vote links to the article it came from, with the outlet, the date and the exact quote, checked against the page. You choose how much evidence it takes to count a vote as known.</p>
+      </div>
+    </section>
+
+    <section class="data-note">
+      <div class="data-head">
+        <h2>Where the data comes from</h2>
+        <span class="asof">Updated <span data-fill="updated">Dec 1, 2026</span></span>
+      </div>
+      <dl class="data-rows">
+        <div>
+          <dt>Who holds each seat</dt>
+          <dd><a class="text-link" href="https://github.com/unitedstates/congress-legislators">congress-legislators</a>. 2026 winners: AP results as listed on Wikipedia, unofficial until certified.</dd>
+        </div>
+        <div>
+          <dt>District lines</dt>
+          <dd>U.S. Census Bureau, 2023, 2025 and 2026 files.</dd>
+        </div>
+        <div>
+          <dt>How members voted</dt>
+          <dd><span data-fill="articles">41 news articles</span> from <span data-fill="outlets">25 outlets</span><span data-fill="top">, including The Hill, TIME, Al Jazeera, Newsweek and The Washington Sun</span>. Every quote is checked against its page.</dd>
+        </div>
+      </dl>
+      <a class="text-link" href="about.html#data">How the data is checked</a>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <span>&copy; 2026 Giovanni Kane</span>
+    <nav class="site-nav" aria-label="Footer">
+      <a href="map.html">Map</a>
+      <a href="about.html">About</a>
+    </nav>
+  </footer>
+
+  <script src="data/officeholders.js"></script>
+  <script src="data/reported-votes.js"></script>
+  <script src="pages.js"></script>
+</body>
+</html>
