@@ -4,13 +4,14 @@
   const topo = window.US_DISTRICTS.topology;
   const OFFICE = window.OFFICEHOLDERS;
   const REPORTED = window.REPORTED_VOTES;
+  const CONTACTS = window.CONTACTS || { members: {} };
 
   const W = 975;
   const H = 610;
   const PAD = 18;
   const MAX_K = 120;
   const PALETTE = 6; // number of --fill-N colors in styles.css
-  const MODES = ["senate", "house", "mine"]; // "mine" is the My Reps tab
+  const LAYERS = ["house", "senate"]; // which map is showing; the side panel is the same on both
   const DC = "11";
 
   const ordinal = (n) => {
@@ -46,6 +47,7 @@
 
   const caucusVotes = REPORTED.votes;
   const voteById = new Map(caucusVotes.map((v) => [v.id, v]));
+  const latestVote = [...caucusVotes].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   for (const v of caucusVotes) {
     v.byMember = new Map();
     for (const e of v.evidence) {
@@ -112,7 +114,8 @@
   // option, from at least `min` outlets), unclear (has sources that don't settle it) or unknown
   // (no sources). All votes ⊃ unclear ⊃ unknown; see README.md for the arithmetic.
 
-  const DEFAULT_EVIDENCE = { after: true, before: true, self: true, others: true, min: 3 };
+  const DEFAULT_EVIDENCE = { after: true, before: true, self: true, others: true, min: 2 };
+  const SHOW_EVIDENCE = false; // the Evidence control is hidden for now; the defaults apply
   const evidence = { ...DEFAULT_EVIDENCE };
   const accepts = (e) =>
     (KIND[e.kind].after ? evidence.after : evidence.before) && (KIND[e.kind].self ? evidence.self : evidence.others);
@@ -350,10 +353,7 @@
   const wrap = document.querySelector(".map-wrap");
   const tooltip = document.getElementById("tooltip");
   const panel = document.getElementById("panel");
-  const modeButtons = d3.selectAll(".modes button");
-  const snapPicker = document.getElementById("snapshot");
-  const votePicker = document.getElementById("vote");
-  const pickHint = document.querySelector('[data-mode="mine"] .mode-meta');
+  const layerButtons = d3.selectAll(".layer-toggle button");
 
   // The SVG viewBox tracks the element's pixel size; baseG fits the W×H drawing into it and
   // zoomG carries the pan/zoom transform on top.
@@ -408,9 +408,11 @@
 
   // ---------------------------------------------------------------- state
 
-  let mode = "senate";
+  let mapLayer = "house";
   let snap = snapshots[0];
-  let cvote = null; // the selected caucus vote, or null for "No vote"
+  let cvote = null; // the caucus vote whose full list of members is open, or null
+  let voteFrom = null; // the selection to return to when that list closes
+  let listOpen = false; // the list of recent votes, under any vote or selection opened from it
   let curKey = null;
   let selState = null;
   let selDistrict = null;
@@ -422,17 +424,20 @@
   let oy = 0;
 
   const current = () => layer(curKey).features;
-  const keyFor = (m) => (m === "senate" ? "senate" : `house${snap.plan}`);
-  // The selected vote shows on its own chamber's map, and on My Reps.
-  const voteHere = () => !!cvote && (cvote.chamber === mode || mode === "mine");
-  // Whether a member took part in it: its chamber, and the caucus that held it.
-  const inVote = (r) => !r.empty && voteHere() && r.chamber === cvote.chamber && cvote.parties.includes(r.party);
+  const houseKey = () => `house${snap.plan}`;
+  const keyFor = (l) => (l === "senate" ? "senate" : houseKey());
+  const houseFeatures = () => layer(houseKey()).features;
+  // The caucus votes held by the officeholders being shown.
+  const snapVotes = () => caucusVotes.filter((v) => v.snapshot === snap.id).sort((a, b) => a.date.localeCompare(b.date));
+  // Whether a member took part in a vote: its chamber, and the caucus that held it.
+  const tookPart = (v, r) => !r.empty && r.chamber === v.chamber && v.parties.includes(r.party);
+  const inVote = (r) => !!cvote && tookPart(cvote, r);
 
   // "NY" or "NY-S1" is a state, "NY-7" or "NY-0" a district on the current House map.
   function featureAt(where) {
     const [abbr, rest] = where.split("-");
     if (!rest || rest.startsWith("S")) return byAbbr.get(abbr)?.feature;
-    return layer(keyFor("house")).features.find((f) => f.seat === where);
+    return houseFeatures().find((f) => f.seat === where);
   }
 
   // ---------------------------------------------------------------- zoom
@@ -480,7 +485,7 @@
   }
 
   function labelVisible(f) {
-    if (mode !== "senate" && selState && f.fp !== selState) return false;
+    if (mapLayer !== "senate" && selState && f.fp !== selState) return false;
     const [[x0, y0], [x1, y1]] = f.bounds;
     const px = k * s0;
     return (x1 - x0) * px >= f.labelW * 1.1 && (y1 - y0) * px >= 16;
@@ -529,6 +534,7 @@
         note: noteFor(`${abbr}-S${cls}`),
         key: `${abbr}|${people[pi]}`,
         chamber: "senate",
+        state: abbr,
       }));
       for (const cls of [1, 2, 3]) {
         const empty = emptySeat(`${abbr}-S${cls}`);
@@ -546,26 +552,42 @@
       note: noteFor(f.seat),
       key: `${f.seat}|${people[h[0]]}`,
       chamber: "house",
+      state: f.seat.split("-")[0],
     }];
   }
 
-  // The member's short status in the selected vote, if it shows here.
+  // The member's short status in the open vote, for the map tooltip.
   function voteLine(r) {
-    if (r.empty || !voteHere() || r.chamber !== cvote.chamber) return null;
+    if (r.empty || !cvote || r.chamber !== cvote.chamber) return null;
     if (!cvote.parties.includes(r.party)) return { kind: "outside", text: "Not part of this caucus vote" };
     const s = memberStatus(cvote, r.key);
     const unknown = classify(cvote, r.key).cat === "known" ? null : unclearLine(cvote);
     return { kind: s.kind, text: statusText(s), unknown };
   }
 
-  // In the side panel (inPanel), a member who took part in the selected vote gets the full vote
-  // statement instead of the tooltip's short status, and the line drops what its words already say.
+  // How to reach a member: their office phone, website and contact form from congress-legislators,
+  // which only lists members currently in office. Matched by chamber, state and name, so a member
+  // re-elected to a renumbered district still finds their office.
+  function contactHTML(r) {
+    const c = CONTACTS.members[`${r.chamber}|${r.state}|${r.name}`];
+    if (!c) return r.title.endsWith("-elect") ? `<div class="contact muted">No office contact listed for this seat yet</div>` : "";
+    const [phone, url, form] = c;
+    const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener">${text}</a>`;
+    return (
+      `<div class="contact"><a href="tel:+1${phone.replace(/\D/g, "")}">${esc(phone)}</a>` +
+      (url ? ` · ${link(url, "Website")}` : "") +
+      (form ? ` · ${link(form, "Contact form")}` : "") +
+      `</div>`
+    );
+  }
+
+  // In the side panel (inPanel) a member gets their office contact; their votes follow in a vote
+  // block. In the tooltip they get a party dot and their short status in the open vote.
   function holderHTML(rows, inPanel = false) {
     return rows
       .map((r) => {
         if (r.empty) return `<div class="holder empty">${esc(r.empty)}</div>`;
-        const statement = inPanel && inVote(r) ? statementHTML(cvote, r) : "";
-        const v = statement ? null : voteLine(r);
+        const v = inPanel ? null : voteLine(r);
         const vote = v
           ? `<div class="vote-line v-${v.kind}">${esc(v.text)}</div>` + (v.unknown ? `<div class="vote-unknown">${esc(v.unknown)}</div>` : "")
           : "";
@@ -575,7 +597,8 @@
           `<div class="holder">${dot}` +
           `<span>${esc(r.title)} <b>${esc(r.name)}</b> (${esc(r.party)})` +
           (note ? `<small>${esc(note)}</small>` : "") +
-          `${vote}</span></div>${statement}`
+          (inPanel ? contactHTML(r) : "") +
+          `${vote}</span></div>`
         );
       })
       .join("");
@@ -616,6 +639,8 @@
     else if (c.reason === "undecided") main = `${c.groups.map((x, i) => claim(x, i ? "they" : name)).join("; ")}.`;
     else main = `${srcLink(v, g)} ${g.n === 1 ? "mentions" : "mention"} ${name}, but your evidence filter leaves ${g.n === 1 ? "it" : "them all"} out.`;
 
+    // Each category gets the pool it belongs to: known, the whole result; unclear, the unclear
+    // votes; unknown, the unclear votes and then the range for those with no sources at all.
     let pool;
     if (c.cat === "known") pool = `<p class="vs-pool"><span>Of all ${p.total} caucus members:</span> ${breakdown(p, "count", p.total)}</p>`;
     else if (p.conflict.length) pool = `<p class="vs-pool">${esc(conflictText(p))}</p>`;
@@ -627,7 +652,7 @@
     }
 
     const quotes = c.items.length
-      ? `<details class="quotes"><summary>All ${plural(c.items.length, "quote")}</summary>${evidenceHTML(v, r.key)}</details>`
+      ? `<details class="quotes"><summary>${c.items.length === 1 ? "The quote" : `All ${c.items.length} quotes`}</summary>${evidenceHTML(v, r.key)}</details>`
       : "";
     return `
       <div class="vote-statement cat-${c.cat}">
@@ -636,6 +661,48 @@
         ${pool}
         ${quotes}
       </div>`;
+  }
+
+  const caucusOf = (v) => v.body.split(",")[0];
+
+  // A vote's name, date and how the ballot worked. In a list of votes it also gives the reported
+  // result; under a rep, the rep's statement carries the result that fits what we know of them.
+  function voteHead(v, result = true) {
+    const p = pools(v);
+    return `
+        <div class="vb-head"><h4>${esc(v.title)}</h4><span>${esc(longDate(v.date))}</span></div>
+        <p class="vb-ballot">${esc(v.ballot)}</p>
+        ${result ? `<p class="vs-pool"><span>Of all ${p.total} caucus members:</span> ${breakdown(p, "count", p.total)}</p>` : ""}`;
+  }
+  const allMembersLink = (v) =>
+    `<button type="button" class="link vb-all" data-vote="${esc(v.id)}">How all ${pools(v).total} members voted</button>`;
+
+  // One caucus vote, with what the sources say each of these reps did in it.
+  function voteBlock(v, rows) {
+    const members = rows.filter((r) => !r.empty);
+    const body = members
+      .map((r) =>
+        tookPart(v, r)
+          ? statementHTML(v, r)
+          : `<p class="vb-out">${esc(`${r.title} ${r.name}`)} (${esc(PARTY[r.party] || r.party)}) isn't in the ${esc(caucusOf(v))}, which held this vote.</p>`,
+      )
+      .join("");
+    return `
+      <section class="vote-block" aria-label="${esc(v.title)}">
+        ${voteHead(v, false)}
+        ${body}
+        ${allMembersLink(v)}
+      </section>`;
+  }
+
+  // The votes these reps were up for, newest first, as in Recent votes.
+  function votesFor({ house = [], senate = [] }) {
+    const rows = { house, senate };
+    return snapVotes()
+      .reverse()
+      .filter((v) => rows[v.chamber].some((r) => !r.empty))
+      .map((v) => voteBlock(v, rows[v.chamber]))
+      .join("");
   }
 
   // ---------------------------------------------------------------- tooltip
@@ -652,7 +719,7 @@
     }
     if (!e) return;
     let body = holderHTML(holders(f));
-    if (mode === "mine") {
+    if (f.mode === "house") {
       body = `<div class="tip-head">Representative</div>${body}<div class="tip-head">Senators</div>${holderHTML(holders(f.state.feature))}`;
     }
     tooltip.innerHTML = `<strong>${esc(f.title)}</strong><span>${esc(f.sub)}</span>${body}`;
@@ -675,8 +742,9 @@
 
   // ---------------------------------------------------------------- actions
 
+  // A district opens its reps straight away; a state on the Senate map opens its senators.
   function onFeatureClick(f) {
-    if (mode === "senate" || (mode === "house" && f.fp !== selState)) selectState(f.fp);
+    if (f.mode === "senate") selectState(f.fp);
     else selectDistrict(f);
   }
 
@@ -690,6 +758,17 @@
   const selectDistrict = (f, animate) => select(f.fp, f, animate);
   const reset = (animate) => select(null, null, animate);
   const goTo = (f) => (f.mode === "senate" ? selectState(f.fp) : selectDistrict(f));
+
+  // Esc and the panel's back button: district → its state → the open vote's members → start.
+  function back() {
+    if (selDistrict) selectState(selDistrict.fp);
+    else if (selState) reset();
+    else if (cvote) closeVote();
+    else if (listOpen) {
+      listOpen = false;
+      update();
+    }
+  }
 
   // Cross-fade from the visible layer to another one (another chamber, or another House map).
   let fadeTimer = 0;
@@ -712,48 +791,59 @@
     }
   }
 
-  // A selected district follows to the new map by seat; the Senate map has none, so it clears.
   function switchLayer() {
-    const key = keyFor(mode);
-    if (selDistrict && key !== curKey) selDistrict = layer(key).features.find((f) => f.seat === selDistrict.seat) || null;
     hover(null);
-    showLayer(key);
+    showLayer(keyFor(mapLayer));
   }
 
-  function setMode(next) {
-    if (next === mode || !MODES.includes(next)) return;
-    mode = next;
+  // The selection stays when the map changes: a district is outlined on the Senate map too.
+  function setLayer(next) {
+    if (next === mapLayer || !LAYERS.includes(next)) return;
+    mapLayer = next;
     switchLayer();
     update();
   }
 
-  // Picking another point in time leaves the vote: its members are the ones elected in 2026.
+  // Another point in time can mean other district lines: a selected district follows by seat.
+  // The open vote closes unless its members are the ones being shown.
   function setSnapshot(id) {
     const next = snapById.get(id);
     if (!next || next === snap) return;
     snap = next;
-    if (cvote && cvote.snapshot !== snap.id) cvote = null;
+    if (selDistrict) selDistrict = houseFeatures().find((f) => f.seat === selDistrict.seat) || null;
+    if (cvote && cvote.snapshot !== snap.id) cvote = voteFrom = null;
     switchLayer();
     update();
   }
 
-  // Picking a vote shows the officeholders who took part, on its chamber's map unless on My Reps.
-  function setVote(id) {
-    cvote = voteById.get(id) || null;
-    if (cvote) {
-      snap = snapById.get(cvote.snapshot) || snap;
-      if (!voteHere()) mode = cvote.chamber;
-      switchLayer();
-    }
+  // A vote's full list of members opens on its chamber's map, zoomed out; closing it goes back to
+  // where it was opened.
+  function openVote(id) {
+    const v = voteById.get(id);
+    if (!v) return;
+    voteFrom = v.snapshot === snap.id ? { mapLayer, selState, selDistrict } : null;
+    cvote = v;
+    snap = snapById.get(v.snapshot) || snap;
+    mapLayer = v.chamber;
+    switchLayer();
+    reset();
+  }
+
+  function closeVote() {
+    const from = voteFrom;
+    cvote = voteFrom = null;
     hover(null);
-    update();
+    if (!from) return reset();
+    mapLayer = from.mapLayer;
+    switchLayer();
+    select(from.selState, from.selDistrict);
   }
 
   // Seats an event changed get an accent outline (a general election changes too many to outline).
   function changedFeatures() {
     if (snap.kind !== "event") return [];
     const seats = Object.keys(snap.note);
-    if (mode === "senate") {
+    if (mapLayer === "senate") {
       const abbrs = new Set(seats.filter((s) => s.includes("-S")).map((s) => s.split("-")[0]));
       return current().filter((f) => abbrs.has(f.state.abbr));
     }
@@ -766,18 +856,15 @@
     changedLine.attr("d", changedFeatures().map((f) => f.d).join("") || null);
     selectedLine.attr("d", selState ? states.get(selState).feature.d : null);
     districtLine.attr("d", selDistrict ? selDistrict.d : null);
-    modeButtons.attr("aria-pressed", function () {
-      return String(this.dataset.mode === mode);
+    layerButtons.attr("aria-pressed", function () {
+      return String(this.dataset.layer === mapLayer);
     });
-    pickHint.hidden = mode === "mine" && !!selDistrict;
-    snapPicker.value = snap.id;
-    votePicker.value = cvote ? cvote.id : "";
     syncEvidenceControl();
     updateLabels();
     renderPanel();
     const where = selDistrict ? `/${selDistrict.seat}` : selState ? `/${states.get(selState).abbr}` : "";
-    const ev = cvote && evidenceKey() !== evidenceKey(DEFAULT_EVIDENCE) ? `&ev=${evidenceKey()}` : "";
-    const hash = `#${mode}${where}@${snap.id}${cvote ? `&vote=${cvote.id}` : ""}${ev}`;
+    const ev = snapVotes().length && evidenceKey() !== evidenceKey(DEFAULT_EVIDENCE) ? `&ev=${evidenceKey()}` : "";
+    const hash = `#${mapLayer}${where}@${snap.id}${listOpen ? "&votes" : ""}${cvote ? `&vote=${cvote.id}` : ""}${ev}`;
     if (location.hash !== hash) history.replaceState(null, "", hash);
   }
 
@@ -863,16 +950,13 @@
       })
       .join("");
     const offMap = p.total !== p.roster ? ` The reported totals cover ${p.total} caucus members; this map shows ${p.roster}.` : "";
-    const elsewhere = voteHere()
-      ? ""
-      : `<p><button type="button" class="link" data-mode="${v.chamber}">Show the ${v.chamber === "senate" ? "Senate" : "House"} map</button> to see each member's reported vote.</p>`;
     return `
+      <button type="button" class="back" data-action="back">&larr; Back</button>
       <div class="snap-card vote-card">
         <div class="eyebrow">Reported vote</div>
         <strong>${esc(voteName(v))}</strong>
         <p>${esc(v.body)}. ${esc(v.ballot)}</p>
-        <p class="caveat">There's no official record of individual votes: each member's vote is what named sources reported. A vote counts as known when ${esc(evidenceSummary(true))}; change that with the Evidence button.</p>
-        ${elsewhere}
+        <p class="caveat">There's no official record of individual votes: each member's vote is what named sources reported. A vote counts as known when ${esc(evidenceSummary(true))}${SHOW_EVIDENCE ? "; change that with the Evidence button" : ""}.</p>
         <h4>Known and unclear votes</h4>
         <table class="vote-totals">
           <thead><tr><th>Option</th><th>Reported</th><th>Known</th><th>Unclear</th></tr></thead>
@@ -890,20 +974,6 @@
   }
 
   // ---------------------------------------------------------------- panel
-
-  function modeCopy() {
-    return {
-      senate: { title: "U.S. Senate" },
-      house: {
-        title: `U.S. House · ${ordinal(snap.congress)} Congress`,
-        blurb: `${totals.house} voting districts, apportioned by population after the 2020 Census. ${atLarge.length} states elect one at-large member (${atLarge.join(", ")}); D.C. elects a non-voting delegate.`,
-      },
-      mine: {
-        title: "My Reps",
-        blurb: "Click your congressional district to see your representative and both of your senators. Every district in a state shares the same two senators.",
-      },
-    }[mode];
-  }
 
   function partyTally(list) {
     const counts = d3.rollup(list, (v) => v.length, (d) => d);
@@ -926,7 +996,7 @@
     }
 
     let tally;
-    if (mode === "senate") {
+    if (mapLayer === "senate") {
       const parties = Object.values(snap.senate).flat().map((s) => s[1]);
       const open = totals.senate - parties.length;
       tally = partyTally(parties) + (open ? `<span class="tally">${open} ${snap.elect ? "pending" : "vacant"}</span>` : "");
@@ -965,13 +1035,46 @@
       </div>`;
   }
 
-  function statButton(m, value, label) {
-    const active = m === mode ? " active" : "";
-    return `<button type="button" class="stat${active}" data-mode="${m}"><b>${value}</b><span>${label}</span></button>`;
+  // A ZIP-code lookup for visitors who don't know their district. house.gov uses today's (119th
+  // Congress) lines, so name the states where the map's lines for this election differ.
+  const FINDER = "https://www.house.gov/representatives/find-your-representative";
+  function finderHTML() {
+    const override = snap.plan === "119" ? null : topo.objects[`congress${snap.plan}`];
+    const differ = override ? [...new Set(override.geometries.map((g) => states.get(g.properties.STATEFP).abbr))].sort() : [];
+    const list = differ.length > 1 ? `${differ.slice(0, -1).join(", ")} and ${differ.at(-1)}` : differ.join("");
+    return (
+      `<p class="finder"><a href="${FINDER}" target="_blank" rel="noopener">Find your district by ZIP code on house.gov &#8599;</a>` +
+      (list ? `<small>house.gov uses today's district lines, which differ from this map's in ${list}.</small>` : "") +
+      `</p>`
+    );
   }
 
-  function renderOverview() {
-    const copy = modeCopy();
+  const backButton = (to) => `<button type="button" class="back" data-action="back">&larr; ${esc(to)}</button>`;
+  const repsBlock = (heading, rows) => `<h3>${heading}</h3><div class="holders">${holderHTML(rows, true)}</div>`;
+
+  // When the officeholders being shown aren't the ones the votes are about, say which ones are.
+  function otherVotesNote() {
+    const v = caucusVotes.find((x) => x.snapshot !== snap.id && snapById.has(x.snapshot));
+    if (!v || snapVotes().length) return "";
+    const other = snapById.get(v.snapshot);
+    return `<p class="caveat">The reported caucus votes are about the officeholders after the ${esc(other.label)}. <button type="button" class="link" data-snap="${esc(other.id)}">Show them</button></p>`;
+  }
+
+  // The recent votes, newest first, each opening every member's reported vote.
+  function renderVotes() {
+    const list = snapVotes().reverse();
+    return `
+      ${backButton("All states")}
+      <h2>Recent votes</h2>
+      ${list.map((v) => `<section class="vote-block" aria-label="${esc(v.title)}">${voteHead(v)}${allMembersLink(v)}</section>`).join("")}
+      ${otherVotesNote()}`;
+  }
+
+  function renderStart() {
+    const how =
+      mapLayer === "senate"
+        ? "Click your state to see your senators, then pick your congressional district to see your representative."
+        : "Click your congressional district to see your representative and both of your senators. Every district in a state shares the same two senators.";
     const rows = stateList
       .map((s) => {
         const dc = s.fp === DC;
@@ -981,12 +1084,9 @@
       })
       .join("");
     return `
-      ${copy.blurb ? `<p>${esc(copy.blurb)}</p>` : ""}
-      ${cvote ? voteCard() : snapshotCard()}
-      <div class="stats">
-        ${statButton("senate", totals.senate, "U.S. senators")}
-        ${statButton("house", totals.house, "House districts")}
-      </div>
+      <p>${how}</p>
+      ${finderHTML()}
+      ${snapshotCard()}
       <h3>States</h3>
       <table class="states">
         <thead><tr><th>State</th><th>Senators</th><th>House</th></tr></thead>
@@ -995,10 +1095,8 @@
   }
 
   function districtRows(list) {
-    const all = current();
     return `<div class="district-rows">${list
       .map((f) => {
-        const on = f === selDistrict ? " on" : "";
         const [r] = holders(f);
         let who;
         if (r.empty) who = `<span class="muted">${esc(r.empty)}</span>`;
@@ -1010,142 +1108,87 @@
             who += `<span class="row-vote cat-${c.cat}">${esc(short)}</span>`;
           }
         }
-        return `<button type="button" class="district-row${on}" data-district="${all.indexOf(f)}"><b>${esc(f.chip)}</b><span class="who">${who}</span></button>`;
+        return `<button type="button" class="district-row" data-district="${esc(f.seat)}"><b>${esc(f.chip)}</b><span class="who">${who}</span></button>`;
       })
       .join("")}</div>`;
   }
 
-  const repsBlock = (heading, rows) => `<h3>${heading}</h3><div class="holders">${holderHTML(rows, true)}</div>`;
-
+  // A state: how its senators voted, their contacts, then its districts to pick from.
   function renderState() {
     const s = states.get(selState);
+    const list = houseFeatures()
+      .filter((f) => f.fp === selState)
+      .sort((a, b) => a.order - b.order);
     const dc = s.fp === DC;
-    const stats = `<div class="stats">${statButton("senate", dc ? 0 : 2, dc ? "U.S. senators" : "U.S. senators, elected statewide")}${statButton(
-      "house",
-      dc ? 1 : s.house,
-      dc ? "Non-voting delegate" : s.house === 1 ? "House seat (at-large)" : "House districts",
-    )}</div>`;
-
-    let body;
-    if (mode === "senate") {
-      const senators = dc
-        ? "<p>Washington, D.C. has no U.S. senators.</p>"
-        : `${repsBlock(`Senators · ${esc(snap.label)}`, holders(s.feature))}<p>Both senators represent all of ${esc(s.name)}.</p>`;
-      const split = dc ? "Its non-voting delegate district" : `Split into ${plural(s.house, "U.S. House district")}`;
-      body = `${senators}<div class="split-actions"><button type="button" data-mode="house">${split} &rarr;</button></div>`;
-    } else {
-      const list = current()
-        .filter((f) => f.fp === selState)
-        .sort((a, b) => a.order - b.order);
-      const card = selDistrict
-        ? `<div class="selected-card"><strong>${esc(selDistrict.title)}</strong><span>${esc(selDistrict.sub)}</span><div class="holders">${holderHTML(holders(selDistrict), true)}</div></div>`
-        : "";
-      const which = voteHere() && cvote.chamber === "house" ? voteName(cvote) : snap.label;
-      const senators = mode === "mine" && !dc ? mineSenators(s) : "";
-      body = `${card}${senators}<h3>${plural(list.length, "House district")} · ${esc(which)}</h3>${districtRows(list)}`;
-    }
-
+    const sens = dc ? [] : holders(s.feature);
+    const senators = dc
+      ? `<h3>U.S. senators</h3><p>Washington, D.C. has no U.S. senators.</p>`
+      : `${repsBlock("U.S. senators", sens)}<p class="caveat">Both senators represent all of ${esc(s.name)}.</p>`;
+    const which = cvote && cvote.chamber === "house" ? voteName(cvote) : snap.label;
     return `
-      <button type="button" class="back" data-action="back">&larr; All states</button>
-      <div class="eyebrow">${esc(modeCopy().title)}${voteHere() ? ` · ${esc(cvote.title)}` : ""}</div>
+      ${backButton(cvote ? cvote.title : listOpen ? "Recent votes" : "All states")}
       <h2>${esc(s.name)}</h2>
-      ${stats}
-      ${body}`;
+      ${votesFor({ senate: sens })}
+      ${otherVotesNote()}
+      <section class="contacts">${senators}</section>
+      <h3>${plural(list.length, "House district")} · ${esc(which)}</h3>
+      <p class="caveat">Pick a district below or on the map to see its representative.</p>
+      ${districtRows(list)}`;
   }
 
-  // ---------------------------------------------------------------- panel: My Reps
-  // With a vote selected, only the reps who took part are listed, with a note naming the rest
-  // and why, so a missing senator doesn't look like an error.
-
-  const caucusName = () => cvote.body.split(",")[0];
-
-  function inVoteSplit(rows) {
-    if (!cvote) return { shown: rows, left: [] };
-    const shown = [];
-    const left = [];
-    for (const r of rows) {
-      if (inVote(r)) shown.push(r);
-      else if (r.empty) left.push(`${r.chamber === "senate" ? "Senate" : "House"} seat: ${r.empty}`);
-      else if (r.chamber !== cvote.chamber) {
-        left.push(`${r.title} ${r.name}: ${r.chamber === "senate" ? "senators" : "representatives"} don't vote in the ${caucusName()}`);
-      } else left.push(`${r.title} ${r.name} (${PARTY[r.party] || r.party}): not in the ${caucusName()}`);
-    }
-    return { shown, left };
-  }
-
-  const leftOutHTML = (left) =>
-    left.length ? `<div class="left-out"><div class="eyebrow">Not part of this vote</div>${left.map((t) => `<div>${esc(t)}</div>`).join("")}</div>` : "";
-
-  function mineSenators(s) {
-    const { shown, left } = inVoteSplit(holders(s.feature));
-    const heading = `Senators for all of ${esc(s.name)}`;
-    if (!shown.length) return `<h3>${heading}</h3><p class="muted">Neither of ${esc(s.name)}'s senators took part in this vote.</p>${leftOutHTML(left)}`;
-    return `${repsBlock(heading, shown)}${leftOutHTML(left)}<p class="caveat">Pick a district below or on the map to see its representative too.</p>`;
-  }
-
-  function renderMine() {
+  // A district: the votes its representative and senators were up for, then their contacts.
+  function renderDistrict() {
     const f = selDistrict;
     const s = f.state;
     const dc = s.fp === DC;
-    const house = inVoteSplit(holders(f));
-    const senate = dc ? { shown: [], left: [] } : inVoteSplit(holders(s.feature));
-    const rep = house.shown;
-    const sens = senate.shown;
-
-    const repBlock = rep.length ? repsBlock(dc ? "Delegate to the U.S. House" : "U.S. representative", rep) : "";
-    let senBlock = "";
-    if (dc && !cvote) senBlock = `<h3>U.S. senators</h3><p>Washington, D.C. has no U.S. senators.</p>`;
-    else if (sens.length) {
-      const note = cvote
-        ? ""
-        : `<p class="caveat">Senators represent all of ${esc(s.name)}${s.house > 1 ? `, so all ${s.house} of its districts share these two` : ""}.</p>`;
-      senBlock = repsBlock("U.S. senators", sens) + note;
-    }
-    const intro = cvote ? `<p class="caveat">Your reps who took part in this vote.</p>` : "";
-    const none = cvote && !rep.length && !sens.length ? `<p>None of this district's reps took part in this vote.</p>` : "";
-    const allDistricts =
-      s.house > 1
-        ? `<div class="split-actions"><button type="button" data-mode="house">All ${s.house} districts in ${esc(s.name)} on the House map &rarr;</button></div>`
-        : "";
-
+    const rep = holders(f);
+    const sens = dc ? [] : holders(s.feature);
+    const senators = dc
+      ? `<h3>U.S. senators</h3><p>Washington, D.C. has no U.S. senators.</p>`
+      : repsBlock("U.S. senators", sens) +
+        `<p class="caveat">Senators represent all of ${esc(s.name)}${s.house > 1 ? `, so all ${s.house} of its districts share these two` : ""}.</p>`;
     return `
-      <button type="button" class="back" data-action="back">&larr; ${esc(s.name)}</button>
+      ${backButton(s.name)}
       <h2>${esc(f.title)}</h2>
-      ${intro}${repBlock}${senBlock}${none}
-      ${leftOutHTML([...house.left, ...senate.left])}
-      ${allDistricts}`;
+      ${votesFor({ house: rep, senate: sens })}
+      ${otherVotesNote()}
+      <section class="contacts">
+        ${repsBlock(dc ? "Delegate to the U.S. House" : "U.S. representative", rep)}
+        ${senators}
+      </section>`;
   }
 
   function renderPanel() {
     const scroll = panel.scrollTop;
-    const view = `${selState || ""}|${cvote ? cvote.id : ""}`;
+    const view = `${selState || ""}|${selDistrict ? selDistrict.seat : ""}|${cvote ? cvote.id : ""}|${listOpen}`;
     const keepScroll = panel.dataset.view === view;
-    const open = new Set([...panel.querySelectorAll("details.group[open] summary")].map((s) => s.textContent));
+    const open = new Set([...panel.querySelectorAll("details[open] summary")].map((s) => s.textContent));
     srcGroups = [];
     closeSources(true);
-    panel.innerHTML = mode === "mine" && selDistrict ? renderMine() : selState ? renderState() : renderOverview();
-    if (keepScroll) for (const d of panel.querySelectorAll("details.group")) d.open = open.has(d.querySelector("summary").textContent);
+    panel.innerHTML = selDistrict
+      ? renderDistrict()
+      : selState
+        ? renderState()
+        : cvote
+          ? voteCard()
+          : listOpen
+            ? renderVotes()
+            : renderStart();
+    if (keepScroll) for (const d of panel.querySelectorAll("details")) d.open = open.has(d.querySelector("summary").textContent);
     panel.dataset.view = view;
     panel.scrollTop = keepScroll ? scroll : 0;
   }
 
   panel.addEventListener("click", (e) => {
-    const el = e.target.closest("[data-action], [data-mode], [data-state], [data-district], [data-seat], [data-member]");
+    const el = e.target.closest("[data-action], [data-vote], [data-snap], [data-state], [data-district], [data-seat], [data-member]");
     if (!el) return;
-    const { action, mode: tab, state, district, seat, member } = el.dataset;
-    if (action === "back") {
-      if (selDistrict) selectState(selDistrict.fp);
-      else reset();
-    } else if (tab) setMode(tab);
+    const { action, vote, snap: snapId, state, district, seat, member } = el.dataset;
+    if (action === "back") back();
+    else if (vote) openVote(vote);
+    else if (snapId) setSnapshot(snapId);
     else if (state) selectState(state);
-    else if (district) selectDistrict(current()[+district]);
-    else if (member) {
-      if (!voteHere()) setMode(cvote.chamber);
-      const f = featureAt(member.split("|")[0]);
-      if (f) goTo(f);
-    } else if (seat) {
-      setMode(seat.includes("-S") ? "senate" : "house");
-      const f = featureAt(seat);
+    else {
+      const f = featureAt(district || seat || member.split("|")[0]);
       if (f) goTo(f);
     }
   });
@@ -1154,36 +1197,13 @@
     const el = e.target.closest("[data-state], [data-district], [data-seat], [data-member]");
     if (!el) return;
     const { state, district, seat, member } = el.dataset;
-    let f = null;
-    if (state) f = states.get(state).feature;
-    else if (district) f = current()[+district];
-    else if (seat) f = featureAt(seat);
-    else if (member && cvote && cvote.chamber === mode) f = featureAt(member.split("|")[0]);
+    const f = state ? states.get(state).feature : featureAt(district || seat || member.split("|")[0]);
     if (f) hover(f);
   });
   panel.addEventListener("pointerout", (e) => {
     if (e.target.closest("[data-state], [data-district], [data-seat], [data-member]")) hover(null);
   });
 
-  // ---------------------------------------------------------------- dropdowns
-
-  // Officeholders: one group per Congress, newest first.
-  for (const c of [...OFFICE.congresses].reverse()) {
-    const items = snapshots.filter((s) => s.congress === c.congress);
-    if (!items.length) continue;
-    const group = document.createElement("optgroup");
-    group.label = `${ordinal(c.congress)} Congress (${c.start.slice(0, 4)}–${c.end.slice(0, 4)})`;
-    for (const s of items) group.append(new Option(s.elect ? `${s.label} (members-elect)` : s.label, s.id));
-    snapPicker.append(group);
-  }
-  snapPicker.addEventListener("change", () => setSnapshot(snapPicker.value));
-
-  // Votes: "No vote", then the caucus votes, newest first.
-  votePicker.append(new Option("No vote", ""));
-  for (const v of [...caucusVotes].sort((a, b) => b.date.localeCompare(a.date))) {
-    votePicker.append(new Option(`${longDate(v.date)} · ${v.title}`, v.id));
-  }
-  votePicker.addEventListener("change", () => setVote(votePicker.value));
 
   // ---------------------------------------------------------------- evidence filter
 
@@ -1199,14 +1219,19 @@
     return `at least ${plural(evidence.min, "outlet")} agree, counting ${counting} from ${who || "anyone"}`;
   }
 
+  // It hangs from the button's right edge, unless that would run off the left of a narrow screen.
   function setEvidenceOpen(open) {
     evPop.hidden = !open;
     evBtn.setAttribute("aria-expanded", String(open));
+    if (!open) return;
+    evPop.classList.remove("from-left");
+    if (evPop.getBoundingClientRect().left < 8) evPop.classList.add("from-left");
   }
 
   function syncEvidenceControl() {
-    evControl.hidden = !cvote;
-    if (!cvote) setEvidenceOpen(false);
+    const shown = SHOW_EVIDENCE && snapVotes().length > 0; // the filter applies to the votes in the panel
+    evControl.hidden = !shown;
+    if (!shown) setEvidenceOpen(false);
     evBtn.textContent = evidenceSummary();
     for (const name of ["after", "before", "self", "others"]) evPop.querySelector(`[name="${name}"]`).checked = evidence[name];
     evPop.querySelector('[name="min"]').value = evidence.min;
@@ -1315,11 +1340,9 @@
 
   // ---------------------------------------------------------------- chrome
 
-  modeButtons.on("click", function () {
-    setMode(this.dataset.mode);
+  layerButtons.on("click", function () {
+    setLayer(this.dataset.layer);
   });
-  document.querySelector('[data-count="senate"]').textContent = `${realStates.length} states · ${totals.senate} seats`;
-  document.querySelector('[data-count="house"]').textContent = `${totals.house} districts`;
 
   d3.selectAll(".zoom-controls button").on("click", function () {
     const z = this.dataset.zoom;
@@ -1332,8 +1355,7 @@
     if (!srcPop.hidden || !evPop.hidden) {
       closeSources(true);
       setEvidenceOpen(false);
-    } else if (selDistrict) selectState(selDistrict.fp);
-    else if (selState) reset();
+    } else back();
   });
 
   const wiki = OFFICE.sources.wikipedia.map((s) => `<a href="${esc(s.url)}">${esc(s.title)}</a>`).join(" and ");
@@ -1341,12 +1363,15 @@
     `Boundaries: U.S. Census Bureau &mdash; 2025 cartographic files (119th Congress), 2023 (118th) and TIGER/Line 2026 (120th). ` +
     `Officeholders: <a href="${esc(OFFICE.sources.legislators)}">congress-legislators</a>; 2026 winners from Wikipedia&rsquo;s ${wiki} ` +
     `(AP results, unofficial until certified), as of ${longDate(OFFICE.built)}. ` +
+    (CONTACTS.built ? `Office contacts: congress-legislators, as of ${longDate(CONTACTS.built)}. ` : "") +
     `Caucus votes: news reports, quotes checked against each page on ${longDate(REPORTED.built)}. ` +
     `Puerto Rico and the island areas are omitted. Scroll to zoom, drag to pan, Esc to step back.`;
 
   // ---------------------------------------------------------------- start
 
-  // URLs look like #house/TX-30@2026&vote=…&ev=…
+  // URLs look like #house/TX-30@2026&vote=…&ev=…, with &votes when the recent votes are open.
+  // #votes is a short link to them. Links from before the House/Senate switch may say #mine,
+  // which was the House map.
   function readHash() {
     const [where, rest = ""] = location.hash.slice(1).split("@");
     const [m, place = ""] = where.split("/");
@@ -1354,10 +1379,12 @@
     const param = (name) => params.find((p) => p.startsWith(`${name}=`))?.slice(name.length + 1);
     const [abbr, district] = place.toUpperCase().split("-");
     return {
-      mode: MODES.includes(m) ? m : "senate",
+      layer: m === "senate" ? "senate" : "house",
+      list: m === "votes" || params.includes("votes"),
       state: abbr ? byAbbr.get(abbr) : null,
       seat: district != null && byAbbr.get(abbr) ? `${abbr}-${district}` : null,
-      snap: snapById.get(id) || null,
+      // #votes means the officeholders the newest vote is about.
+      snap: snapById.get(id) || (m === "votes" && latestVote ? snapById.get(latestVote.snapshot) : null) || null,
       vote: voteById.get(param("vote")) || null,
       evidence: parseEvidenceKey(param("ev")),
     };
@@ -1374,28 +1401,83 @@
     }, 120);
   }).observe(svg.node());
 
-  const initial = readHash();
-  mode = initial.mode;
-  if (initial.snap) snap = initial.snap;
-  if (initial.vote && initial.vote.snapshot === snap.id) cvote = initial.vote;
-  if (initial.evidence) Object.assign(evidence, initial.evidence);
-  showLayer(keyFor(mode));
-  const startDistrict = initial.seat && current().find((f) => f.seat === initial.seat);
-  if (startDistrict) selectDistrict(startDistrict, false);
-  else if (initial.state) selectState(initial.state.fp, false);
-  else update();
+  // Drag the bar between the map and the panel to resize the panel, or focus it and use the arrow
+  // keys; double-click puts it back. The width is remembered in this browser. The CSS keeps it
+  // within bounds when the window shrinks.
+  const bodyEl = document.querySelector(".body");
+  const resizer = document.getElementById("resizer");
+  const PANEL_MIN = 280;
+  const PANEL_KEY = "panelWidth";
+  function setPanelWidth(w, save = false) {
+    const max = Math.max(PANEL_MIN, bodyEl.clientWidth - 372);
+    w = Math.round(Math.min(max, Math.max(PANEL_MIN, w)));
+    bodyEl.style.setProperty("--panel-w", `${w}px`);
+    resizer.setAttribute("aria-valuenow", w);
+    resizer.setAttribute("aria-valuemax", max);
+    if (save) {
+      try {
+        localStorage.setItem(PANEL_KEY, w);
+      } catch {}
+    }
+  }
+  const panelWidth = () => panel.getBoundingClientRect().width;
+  resizer.setAttribute("aria-valuemin", PANEL_MIN);
+  try {
+    const saved = Number(localStorage.getItem(PANEL_KEY));
+    if (saved) setPanelWidth(saved);
+  } catch {}
+  if (!resizer.hasAttribute("aria-valuenow")) resizer.setAttribute("aria-valuenow", Math.round(panelWidth()));
 
-  // Hand-edited or pasted URLs take effect without a reload.
-  window.addEventListener("hashchange", () => {
-    const next = readHash();
-    const ev = next.evidence || DEFAULT_EVIDENCE; // a link without an evidence setting means the defaults
-    if (evidenceKey(ev) !== evidenceKey()) Object.assign(evidence, ev);
-    if (next.snap) setSnapshot(next.snap.id);
-    if ((next.vote?.id || null) !== (cvote?.id || null)) setVote(next.vote?.id || "");
-    setMode(next.mode);
-    const district = next.seat && current().find((f) => f.seat === next.seat);
-    if (district && district !== selDistrict) selectDistrict(district);
-    else if (!district && next.state && (next.state.fp !== selState || selDistrict)) selectState(next.state.fp);
-    else if (!next.state && selState) reset();
+  resizer.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    resizer.setPointerCapture(e.pointerId);
+    resizer.classList.add("dragging");
+    document.documentElement.classList.add("resizing");
+    const right = bodyEl.getBoundingClientRect().right;
+    const move = (ev) => setPanelWidth(right - ev.clientX - resizer.offsetWidth / 2);
+    const end = () => {
+      resizer.removeEventListener("pointermove", move);
+      resizer.removeEventListener("pointerup", end);
+      resizer.removeEventListener("pointercancel", end);
+      resizer.classList.remove("dragging");
+      document.documentElement.classList.remove("resizing");
+      setPanelWidth(panelWidth(), true);
+    };
+    resizer.addEventListener("pointermove", move);
+    resizer.addEventListener("pointerup", end);
+    resizer.addEventListener("pointercancel", end);
   });
+  resizer.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 80 : 24;
+    if (e.key === "ArrowLeft") setPanelWidth(panelWidth() + step, true);
+    else if (e.key === "ArrowRight") setPanelWidth(panelWidth() - step, true);
+    else return;
+    e.preventDefault();
+  });
+  resizer.addEventListener("dblclick", () => {
+    bodyEl.style.removeProperty("--panel-w");
+    resizer.setAttribute("aria-valuenow", Math.round(panelWidth()));
+    try {
+      localStorage.removeItem(PANEL_KEY);
+    } catch {}
+  });
+
+  // Show what the URL describes: on load, and when a URL is pasted or edited by hand.
+  function applyHash(animate) {
+    const next = readHash();
+    Object.assign(evidence, next.evidence || DEFAULT_EVIDENCE); // a link without an evidence setting means the defaults
+    if (next.snap) snap = next.snap;
+    cvote = next.vote && next.vote.snapshot === snap.id ? next.vote : null;
+    voteFrom = null;
+    listOpen = next.list;
+    mapLayer = next.layer;
+    switchLayer();
+    const district = next.seat && houseFeatures().find((f) => f.seat === next.seat);
+    if (district) selectDistrict(district, animate);
+    else select(next.state ? next.state.fp : null, null, animate);
+  }
+
+  applyHash(false);
+  window.addEventListener("hashchange", () => applyHash(true));
 })();

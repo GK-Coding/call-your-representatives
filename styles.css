@@ -39,7 +39,7 @@ html, body { height: 100%; }
   font-size: 12px;
   color: var(--text-muted);
 }
-.asof select, #evidence-btn {
+#evidence-btn {
   padding: 9px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -49,50 +49,37 @@ html, body { height: 100%; }
   font-size: 14px;
   cursor: pointer;
 }
-.asof select { min-width: 290px; max-width: 360px; }
 #evidence-btn { white-space: nowrap; }
-.asof select:hover, #evidence-btn:hover { border-color: var(--accent); }
+#evidence-btn:hover { border-color: var(--accent); }
 
-.modes {
-  display: inline-flex;
-  padding: 4px;
-  gap: 4px;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.modes button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-width: 150px;
-  padding: 7px 14px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-}
-.modes button:hover { background: var(--surface-1); }
-.modes button[aria-pressed="true"] {
-  background: var(--surface-1);
-  box-shadow: var(--shadow);
-}
-.modes button[aria-pressed="true"] .mode-name { color: var(--accent); }
-.mode-name { font-weight: 600; }
-.mode-meta { font-size: 12px; color: var(--text-muted); }
-.asof select:focus-visible, #evidence-btn:focus-visible, .modes button:focus-visible, .panel button:focus-visible, .zoom-controls button:focus-visible {
+#evidence-btn:focus-visible, .panel button:focus-visible, .zoom-controls button:focus-visible, .layer-toggle button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 /* Layout */
+/* The panel's width is draggable (--panel-w, set by app.js); the map keeps at least 360px. */
 .body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 12px clamp(280px, var(--panel-w, 330px), calc(100% - 372px));
   min-height: 0;
 }
+.resizer { position: relative; cursor: col-resize; touch-action: none; }
+.resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  width: 4px;
+  height: 40px;
+  margin-top: -20px;
+  border-radius: 2px;
+  background: var(--line);
+}
+.resizer:hover::after, .resizer.dragging::after { background: var(--text-muted); }
+.resizer:focus-visible { outline: none; }
+.resizer:focus-visible::after { height: 64px; margin-top: -32px; background: var(--accent); }
+.resizing, .resizing * { cursor: col-resize !important; user-select: none; }
 
 .map-wrap {
   position: relative;
@@ -184,6 +171,32 @@ html, body { height: 100%; }
 .zoom-controls button + button { border-top: 1px solid var(--line); }
 .zoom-controls button:hover { background: var(--surface-2); }
 
+/* House / Senate switch, beside the zoom buttons */
+.layer-toggle {
+  position: absolute;
+  right: 54px;
+  bottom: 12px;
+  display: flex;
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-1);
+  box-shadow: var(--shadow);
+}
+.layer-toggle button {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.layer-toggle button:hover { color: var(--text-primary); }
+.layer-toggle button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+
 /* Tooltip */
 #tooltip {
   position: absolute;
@@ -218,6 +231,13 @@ html, body { height: 100%; }
 .holder b { font-weight: 600; }
 .holder small { display: block; color: var(--text-muted); font-size: 12px; }
 .holder.empty { color: var(--text-muted); font-style: italic; }
+.contact { margin-top: 2px; font-size: 13px; color: var(--text-secondary); }
+.contact a { color: var(--accent); text-decoration: none; }
+.contact a:hover { text-decoration: underline; }
+.contact.muted { color: var(--text-muted); }
+.finder { margin: 10px 0 0; }
+.finder a { color: var(--accent); }
+.finder small { display: block; margin-top: 4px; color: var(--text-muted); font-size: 12px; }
 .holders { display: flex; flex-direction: column; gap: 4px; }
 
 /* Panel */
@@ -254,46 +274,9 @@ html, body { height: 100%; }
 }
 .back:hover { background: var(--accent-soft); }
 
-.stats {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-  margin-top: 14px;
-}
-.stat {
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-.stat:hover { border-color: var(--accent); }
-.stat.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.stat b { display: block; font-size: 22px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.stat span { display: block; margin-top: 2px; font-size: 12px; color: var(--text-secondary); line-height: 1.25; }
-
-.split-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
-.split-actions button {
-  padding: 9px 12px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface-2);
-  cursor: pointer;
-  text-align: left;
-}
-.split-actions button:hover { border-color: var(--accent); }
 
 .district-row .who { display: flex; align-items: center; flex: 1; min-width: 0; }
 
-.selected-card {
-  margin-top: 14px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--accent-soft);
-}
-.selected-card strong { display: block; }
-.selected-card span { color: var(--text-secondary); font-size: 13px; }
 
 table.states { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 table.states th {
@@ -354,20 +337,17 @@ table.states tbody tr:hover td { background: var(--surface-2); }
 .district-row b { min-width: 30px; font-variant-numeric: tabular-nums; color: var(--text-secondary); font-weight: 600; }
 .district-row span { display: inline-flex; align-items: center; }
 .district-row:hover { background: var(--surface-2); }
-.district-row.on { background: var(--accent-soft); }
 .district-row .muted { margin-left: 4px; }
 .muted { color: var(--text-muted); }
-.selected-card .holders { margin-top: 8px; }
 
 .foot { font-size: 12px; color: var(--text-muted); }
 .foot a { color: inherit; }
 
 @media (max-width: 900px) {
   .app { height: auto; min-height: 100%; }
-  .body { grid-template-columns: 1fr; }
+  .body { grid-template-columns: 1fr; gap: 12px; }
+  .resizer { display: none; }
   .map-wrap { height: 62vh; }
-  .modes { width: 100%; }
-  .modes button { flex: 1; min-width: 0; }
 }
 
 /* Reported caucus votes */
@@ -412,12 +392,20 @@ table.vote-totals .cite-row a { color: var(--accent); }
 table.vote-totals tfoot td { padding-top: 6px; font-weight: 600; }
 p.v-split { color: var(--changed); font-size: 13px; }
 
-/* My Reps */
+/* Tooltip on the House map: the district's representative, then its senators */
 #tooltip .tip-head { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; }
 #tooltip .tip-head + .holder { margin-top: 2px; padding-top: 0; border-top: 0; }
-.left-out { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-muted); }
-.left-out .eyebrow { margin-bottom: 4px; }
-.left-out div + div { margin-top: 2px; }
+
+/* A caucus vote, with what the sources say each rep did in it */
+.vote-block, .contacts { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.contacts > h3:first-child { margin-top: 0; }
+.vb-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.vb-head h4 { margin: 0; font-size: 15px; font-weight: 650; color: var(--text-primary); }
+.vb-head span { flex: none; font-size: 12px; color: var(--text-muted); }
+.panel p.vb-ballot { margin: 2px 0 6px; font-size: 13px; }
+.vote-block > .vs-pool { margin-bottom: 8px; }
+.panel p.vb-out { margin: 6px 0; font-size: 13px; color: var(--text-muted); }
+.vb-all { font-size: 13px; }
 
 /* Vote statement: known / unclear / unknown */
 .vote-statement {
@@ -480,11 +468,12 @@ details.quotes summary { font-size: 12px; color: var(--accent); cursor: pointer;
 .evidence-pop {
   position: absolute;
   top: calc(100% + 6px);
-  left: 0;
+  right: 0;
   z-index: 40;
   width: 300px;
   padding: 12px 14px;
 }
+.evidence-pop.from-left { right: auto; left: 0; }
 .evidence-pop fieldset { margin: 0 0 10px; padding: 0; border: 0; }
 .evidence-pop legend { margin-bottom: 4px; padding: 0; font-size: 11px; }
 .evidence-pop label { display: flex; align-items: center; gap: 6px; padding: 2px 0; font-size: 13px; color: var(--text-primary); }
