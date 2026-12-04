@@ -247,6 +247,72 @@
     .fitExtent([[PAD, PAD], [W - PAD, H - PAD]], { type: "FeatureCollection", features: senateFeatures });
   const path = d3.geoPath(projection).digits(2);
 
+  // Levels of detail. Zoomed out, a pixel covers kilometres, and drawing every boundary at full
+  // detail (about 120 m) made each frame of a zoom slow. Each level simplifies the topology's arcs,
+  // which neighbouring shapes share, so simplified borders still meet. A level is drawn while its
+  // tolerance stays under half a pixel; past the last one, the full detail is.
+  const LOD_TOL = [0.25, 0.06, 0.015]; // in drawing units (the W × H drawing)
+  const FULL = LOD_TOL.length;
+  const lodPaths = [d3.geoPath(projection).digits(1), path, path, path];
+  function lodFor(pxPerUnit) {
+    let i = 0;
+    while (i < FULL && LOD_TOL[i] * pxPerUnit > 0.5) i += 1;
+    return i;
+  }
+
+  // Douglas–Peucker, keeping both ends of each arc so that arcs still join.
+  function simplifyLine(pts, tol) {
+    const n = pts.length;
+    if (n < 3) return pts;
+    const keep = new Uint8Array(n);
+    keep[0] = keep[n - 1] = 1;
+    const t2 = tol * tol;
+    const stack = [0, n - 1];
+    while (stack.length) {
+      const b = stack.pop();
+      const a = stack.pop();
+      const [ax, ay] = pts[a];
+      const dx = pts[b][0] - ax;
+      const dy = pts[b][1] - ay;
+      const len = dx * dx + dy * dy;
+      let far = -1;
+      let farD = t2;
+      for (let i = a + 1; i < b; i++) {
+        const t = len ? Math.max(0, Math.min(1, ((pts[i][0] - ax) * dx + (pts[i][1] - ay) * dy) / len)) : 0;
+        const d = (pts[i][0] - ax - t * dx) ** 2 + (pts[i][1] - ay - t * dy) ** 2;
+        if (d > farD) {
+          farD = d;
+          far = i;
+        }
+      }
+      if (far >= 0) {
+        keep[far] = 1;
+        stack.push(a, far, far, b);
+      }
+    }
+    return pts.filter((_, i) => keep[i]);
+  }
+
+  let arcsDecoded = null;
+  const lodTopos = [];
+  function lodTopology(i) {
+    if (i === FULL) return topo;
+    if (!lodTopos[i]) {
+      arcsDecoded ||= topo.arcs.map((a) => (topo.transform ? a.map(topojson.transform(topo.transform)) : a));
+      const tol = LOD_TOL[i] / projection.scale();
+      lodTopos[i] = { type: "Topology", objects: topo.objects, arcs: arcsDecoded.map((a) => simplifyLine(a, tol)) };
+    }
+    return lodTopos[i];
+  }
+
+  // A shape's outline at a level of detail, made the first time it's needed.
+  const outline = (f, i = lod) => (f.ds[i] ??= lodPaths[i](topojson.feature(lodTopology(i), f.g)));
+
+  // The nation's outline and the borders between states, per level.
+  const MESHES = { nation: (a, b) => a === b, states: (a, b) => a !== b };
+  const meshCache = {};
+  const meshAt = (name, i = lod) => (meshCache[name + i] ??= lodPaths[i](topojson.mesh(lodTopology(i), topo.objects.states, MESHES[name])));
+
   const states = new Map();
   for (const f of senateFeatures) {
     const p = f.properties;
@@ -263,10 +329,12 @@
   const atLarge = realStates.filter((s) => s.house === 1).map((s) => s.abbr);
 
   // Everything the app needs from a shape, computed once. The decoded coordinates are dropped
-  // afterwards: the outline string `d` is all that's drawn.
-  function describe(f, mode) {
+  // afterwards: outlines are drawn from the topology geometry `g` (see outline).
+  function describe(f, mode, g) {
     const p = f.properties;
     const s = states.get(p.STATEFP);
+    f.g = g;
+    f.ds = [];
     f.mode = mode;
     f.fp = p.STATEFP;
     f.state = s;
@@ -302,21 +370,20 @@
     f.bounds = path.bounds(f);
     f.lp = p.lx != null ? projection([p.lx * 100, p.ly * 100]) : path.centroid(f);
     f.labelW = f.label.length * 6.4 + 6;
-    f.d = path(f);
     f.geometry = null;
   }
 
   // Districts that are the same in several Congresses share one feature.
   const featureCache = new Map();
   senateFeatures.forEach((f, i) => {
-    describe(f, "senate");
+    describe(f, "senate", senateGeoms[i]);
     featureCache.set(senateGeoms[i], f);
   });
   function featureFor(g, mode) {
     let f = featureCache.get(g);
     if (!f) {
       f = topojson.feature(topo, g);
-      describe(f, mode);
+      describe(f, mode, g);
       featureCache.set(g, f);
     }
     return f;
@@ -362,14 +429,8 @@
   const zoomG = svg.append("g");
   const baseG = zoomG.append("g");
 
-  baseG
-    .append("path")
-    .attr("class", "nation-line")
-    .attr("d", path(topojson.mesh(topo, topo.objects.states, (a, b) => a === b)));
-  baseG
-    .append("path")
-    .attr("class", "state-lines")
-    .attr("d", path(topojson.mesh(topo, topo.objects.states, (a, b) => a !== b)));
+  const nationLine = baseG.append("path").attr("class", "nation-line");
+  const stateLines = baseG.append("path").attr("class", "state-lines");
   const changedLine = baseG.append("path").attr("class", "changed-line");
   const selectedLine = baseG.append("path").attr("class", "selected-line");
   const districtLine = baseG.append("path").attr("class", "district-line");
@@ -390,7 +451,7 @@
       .data(features)
       .join("path")
       .attr("class", (f, i) => `feat c${colors[i]}`)
-      .attr("d", (f) => f.d);
+      .attr("d", (f) => outline(f));
     g.on("pointerover", (e) => e.target.__data__ && hover(e.target.__data__, e))
       .on("pointermove", moveTip)
       .on("pointerout", () => hover(null))
@@ -403,7 +464,7 @@
       .attr("x", (f) => f.lp[0])
       .attr("y", (f) => f.lp[1])
       .text((f) => f.label);
-    return (built[key] = { features, g, paths, labelG, labels });
+    return (built[key] = { features, g, paths, labelG, labels, lod });
   }
 
   // ---------------------------------------------------------------- state
@@ -417,6 +478,7 @@
   let selState = null;
   let selDistrict = null;
   let k = 1; // zoom scale
+  let lod = 0; // level of detail being drawn (see LOD_TOL)
   let vw = W; // viewport size in CSS pixels
   let vh = H;
   let s0 = 1; // scale that fits the W×H drawing into the viewport
@@ -449,9 +511,39 @@
     .on("zoom", (e) => {
       zoomG.attr("transform", e.transform);
       k = e.transform.k;
+      if (lodFor(k * s0) !== lod) setLod(lodFor(k * s0));
       if (!labelFrame) labelFrame = requestAnimationFrame(updateLabels);
     });
   svg.call(zoom).on("dblclick.zoom", null);
+
+  // Redraw the shown layer, the state borders and the highlighted outlines at a level of detail.
+  // Other layers catch up when they're shown.
+  function setLod(i) {
+    lod = i;
+    if (curKey) setDetail(layer(curKey));
+    nationLine.attr("d", meshAt("nation"));
+    stateLines.attr("d", meshAt("states"));
+    drawOutlines();
+  }
+  function setDetail(l) {
+    if (l.lod === lod) return;
+    l.paths.attr("d", (f) => outline(f));
+    l.lod = lod;
+  }
+
+  // Make a layer's finer outlines in idle moments, so zooming in never waits on them.
+  const whenIdle = window.requestIdleCallback || ((fn) => setTimeout(fn, 200));
+  function prepareDetail(l, i = 1, from = 0) {
+    if (i > FULL) return;
+    whenIdle((idle) => {
+      let j = from;
+      while (j < l.features.length && (!idle || idle.timeRemaining() > 2)) outline(l.features[j++], i);
+      if (j < l.features.length) return prepareDetail(l, i, j);
+      meshAt("nation", i);
+      meshAt("states", i);
+      prepareDetail(l, i + 1);
+    });
+  }
 
   function zoomTo(bounds, fill, animate) {
     let t = d3.zoomIdentity;
@@ -481,6 +573,7 @@
     svg.attr("viewBox", `0 0 ${vw} ${vh}`);
     bg.attr("width", vw).attr("height", vh);
     baseG.attr("transform", `translate(${ox},${oy}) scale(${s0})`);
+    if (lodFor(k * s0) !== lod || !nationLine.attr("d")) setLod(lodFor(k * s0));
     zoom.extent([[0, 0], [vw, vh]]).translateExtent([[-vw * 0.25, -vh * 0.25], [vw * 1.25, vh * 1.25]]);
   }
 
@@ -711,7 +804,7 @@
   function hover(f, e) {
     if (f !== hovered) {
       hovered = f;
-      hoverLine.attr("d", f ? f.d : null);
+      hoverLine.attr("d", f ? outline(f) : null);
     }
     if (!f) {
       tooltip.hidden = true;
@@ -776,6 +869,11 @@
     if (next === curKey) return;
     const prev = curKey;
     const shown = layer(next);
+    setDetail(shown);
+    if (!shown.prepared) {
+      shown.prepared = true;
+      prepareDetail(shown);
+    }
     curKey = next;
     clearTimeout(fadeTimer);
     for (const [key, l] of Object.entries(built)) {
@@ -851,11 +949,17 @@
     return current().filter((f) => set.has(f.seat));
   }
 
+  // The accent outlines: the hovered shape, changed seats, the selected state and district.
+  function drawOutlines() {
+    hoverLine.attr("d", hovered ? outline(hovered) : null);
+    changedLine.attr("d", (curKey && changedFeatures().map((f) => outline(f)).join("")) || null);
+    selectedLine.attr("d", selState ? outline(states.get(selState).feature) : null);
+    districtLine.attr("d", selDistrict ? outline(selDistrict) : null);
+  }
+
   function update() {
     for (const l of Object.values(built)) l.paths.classed("dim", (f) => selState !== null && f.fp !== selState);
-    changedLine.attr("d", changedFeatures().map((f) => f.d).join("") || null);
-    selectedLine.attr("d", selState ? states.get(selState).feature.d : null);
-    districtLine.attr("d", selDistrict ? selDistrict.d : null);
+    drawOutlines();
     layerButtons.attr("aria-pressed", function () {
       return String(this.dataset.layer === mapLayer);
     });

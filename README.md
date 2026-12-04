@@ -74,7 +74,7 @@ With a whole vote open, the map tooltip keeps a short status line, e.g. *Van Hol
 
 - Sources: U.S. Census Bureau 2025 cartographic files (119th Congress), the 2023 file (118th) and TIGER/Line 2026 (120th).
 - The script finds the states whose lines changed by comparing district land areas.
-- Lines are simplified to about 120 m for display.
+- Lines are simplified to about 120 m for display. Zoomed out, the map draws coarser outlines (within half a pixel of these) and switches to finer ones as you zoom in, which keeps zooming smooth.
 - Puerto Rico and the island areas are left out.
 
 `vendor/` holds d3 v7 and topojson-client v3 (ISC licensed).
